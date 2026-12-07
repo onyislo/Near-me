@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { Box, LayoutGrid, LogIn, LogOut, Menu, ReceiptText, Wallet, X } from 'lucide-react'
+import { Box, LayoutGrid, LogOut, Menu, ReceiptText, UserRound, Wallet, X } from 'lucide-react'
 
 export const pages = [
   { key: 'overview', title: 'Overview', icon: LayoutGrid },
@@ -27,12 +27,12 @@ function Navigation({ page, onNavigate }) {
   </nav>
 }
 
-export function Layout({ page, session, authReady, configured, onAccount, children }) {
+export function Layout({ page, user, onSignOut, children }) {
   const menu = useRef(null)
   const [menuOpen, setMenuOpen] = useState(false)
-  const email = session?.user.email
-  const accountLabel = !configured ? 'Connect' : session ? 'Sign out' : 'Sign in'
-  const AccountIcon = session ? LogOut : LogIn
+  const { email } = user
+  const handle = email?.split(/[@._+-]/)[0] || 'Staff'
+  const name = handle.charAt(0).toUpperCase() + handle.slice(1)
 
   function openMenu() {
     if (menu.current.open) return
@@ -56,14 +56,17 @@ export function Layout({ page, session, authReady, configured, onAccount, childr
           </button>
           <Brand />
         </div>
-        <div className="flex shrink-0 items-center gap-4">
-          <span className="hidden items-center gap-2 text-xs font-semibold text-slate-600 md:inline-flex">
-            {session && <span className="size-2 rounded-full bg-emerald-500" />}{session ? 'Signed in' : 'Staff workspace'}
-          </span>
-          <button type="button" className="secondary" onClick={onAccount} disabled={!authReady}>
-            <AccountIcon size={16} aria-hidden="true" />{accountLabel}
-          </button>
-        </div>
+        <details className="relative shrink-0">
+          <summary className="secondary cursor-pointer list-none px-2.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand sm:px-3.5 [&::-webkit-details-marker]:hidden" aria-label={`${name} account`}>
+            <UserRound size={17} className="shrink-0" aria-hidden="true" /><span className="max-w-16 truncate sm:max-w-28">{name}</span>
+          </summary>
+          <div className="panel absolute right-0 top-full mt-2 w-52 space-y-2 p-2 shadow-lg">
+            {email && <p className="break-words border-b border-slate-100 px-2 pb-2 pt-1 text-xs text-slate-600">{email}</p>}
+            <button type="button" className="flex min-h-10 w-full items-center gap-2 rounded-lg px-2 text-left font-semibold text-slate-700 hover:bg-blue-50 hover:text-brand" onClick={onSignOut}>
+              <LogOut size={16} aria-hidden="true" />Sign out
+            </button>
+          </div>
+        </details>
       </div>
     </header>
     <dialog ref={menu} id="workspace-menu" aria-labelledby="workspace-menu-title" className="navigation-drawer"
@@ -78,8 +81,8 @@ export function Layout({ page, session, authReady, configured, onAccount, childr
           <Navigation page={page} onNavigate={closeMenu} />
         </div>
         <div className="mt-auto flex min-w-0 items-center gap-3 border-t border-slate-100 pt-5">
-          <span aria-hidden="true" className="grid size-9 shrink-0 place-items-center rounded-full bg-blue-50 text-xs font-bold text-brand">{email ? email[0].toUpperCase() : 'NM'}</span>
-          <div className="min-w-0"><p className="truncate text-xs font-semibold" title={email}>{email || 'Near Me Pharmacy'}</p><p className="mt-0.5 text-xs text-slate-600">{session ? 'Signed in' : 'Staff workspace'}</p></div>
+          <span aria-hidden="true" className="grid size-9 shrink-0 place-items-center rounded-full bg-blue-50 text-brand"><UserRound size={17} /></span>
+          <div className="min-w-0"><p className="truncate text-xs font-semibold">{name}</p>{email && <p className="mt-0.5 truncate text-xs text-slate-600" title={email}>{email}</p>}</div>
         </div>
       </div>
     </dialog>

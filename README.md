@@ -5,10 +5,10 @@ A blue-and-white React and Tailwind workspace for recording sales, tracking stoc
 ## Setup
 
 1. Create a Supabase project and run [`supabase/schema.sql`](supabase/schema.sql) once in its SQL Editor.
-2. In **Authentication → Users**, create and confirm an email/password staff account. Disable public sign-ups if only invited staff should use the project.
+2. In **Authentication → Users**, create and confirm `admin@nearme.co.ke` and set its password there. If changing the login for an existing workspace, update its current user rather than creating a new one so its records stay attached. Disable public sign-ups if only invited staff should use the project.
 3. Copy `.env.example` to `.env.local`. Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` from the Supabase project's connection settings. Never use a personal access token, secret key, or service-role key in the frontend.
 4. With Node.js 22 or newer, run `npm ci` and `npm run dev`. To open the dev site on your phone, run `npm run dev -- --host 0.0.0.0` on a trusted network and use the displayed network URL.
-5. Sign in and add products under **Inventory** before recording your first sale.
+5. Open the staff sign-in page at `/#signin`. After signing in, add products under **Inventory** before recording your first sale. To sign out, open the profile menu at the top right.
 
 ## Deploy on Vercel
 

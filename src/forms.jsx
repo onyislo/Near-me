@@ -18,18 +18,18 @@ export function Modal({ title, close, children }) {
   </dialog>
 }
 
-function Form({ save, done, label, onError, children }) {
+function Form({ save, done, label, disabled, onError, children }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   async function submit(event) {
     event.preventDefault()
-    if (busy) return
+    if (busy || disabled) return
     const values = new FormData(event.currentTarget)
     setBusy(true)
     setError('')
     try {
       await save(values)
-      done()
+      done?.()
     } catch (cause) {
       setError(cause.message)
       onError?.()
@@ -38,7 +38,7 @@ function Form({ save, done, label, onError, children }) {
     }
   }
   return <form onSubmit={submit}>
-    <fieldset disabled={busy} className="min-w-0 space-y-4">
+    <fieldset disabled={busy || disabled} className="min-w-0 space-y-4">
       {children}
       {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
       <button type="submit" className="primary w-full sm:w-auto">{busy ? 'Please wait…' : label}</button>
@@ -54,12 +54,30 @@ function MethodField() {
   return <Field label="Payment method"><select className="field" name="method">{methods.map((method) => <option key={method}>{method}</option>)}</select></Field>
 }
 
-export function SignInForm({ done }) {
-  return <Form label="Sign in" done={done} save={(values) => result(db.auth.signInWithPassword({ email: values.get('email').trim(), password: values.get('password') }))}>
-    <p className="text-slate-600">Use the staff account created in Supabase.</p>
-    <Field label="Email" name="email" type="email" autoComplete="username" required />
-    <Field label="Password" name="password" type="password" autoComplete="current-password" required />
-  </Form>
+export function SignInPage({ authReady }) {
+  useEffect(() => {
+    if (authReady) document.title = 'Staff sign-in | Near Me Pharmacy'
+  }, [authReady])
+
+  return <main className="grid min-h-dvh place-items-center bg-slate-50 px-4 py-8">
+    <section className="panel w-full max-w-md space-y-5 p-6 sm:p-8">
+      <div className="flex items-center gap-3">
+        <img src="/mark.svg" alt="" width="44" height="44" className="size-11" />
+        <p className="text-lg font-bold tracking-tight">Near Me Pharmacy</p>
+      </div>
+      {!authReady ? <p className="text-slate-600" role="status">Checking your session…</p> : <>
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">Staff sign-in</h1>
+          <p className="mt-1 text-slate-600">Sign in to open the pharmacy dashboard.</p>
+        </div>
+        {!db && <p role="alert" className="rounded-lg bg-blue-50 p-3 text-slate-700">Sign-in is unavailable until the Supabase project URL and publishable key are configured.</p>}
+        <Form label="Sign in" disabled={!db} save={(values) => result(db.auth.signInWithPassword({ email: values.get('email').trim(), password: values.get('password') }))}>
+          <Field label="Email" name="email" type="email" autoComplete="username" defaultValue="admin@nearme.co.ke" required />
+          <Field label="Password" name="password" type="password" autoComplete="current-password" required />
+        </Form>
+      </>}
+    </section>
+  </main>
 }
 
 export function ProductForm({ product, done }) {
