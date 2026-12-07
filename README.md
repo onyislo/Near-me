@@ -10,7 +10,16 @@ A blue-and-white React and Tailwind workspace for recording sales, tracking stoc
 4. With Node.js 22 or newer, run `npm ci` and `npm run dev`. To open the dev site on your phone, run `npm run dev -- --host 0.0.0.0` on a trusted network and use the displayed network URL.
 5. Sign in and add products under **Inventory** before recording your first sale.
 
-Run `npm run build` to produce the static site in `dist/`. Set the same environment variables at build time when deploying.
+## Deploy on Vercel
+
+In your Vercel project's **Environment Variables**, add these two entries using values from the same Supabase project's **Connect** dialog:
+
+| Name | Value |
+| --- | --- |
+| `VITE_SUPABASE_URL` | Project URL |
+| `VITE_SUPABASE_PUBLISHABLE_KEY` | Publishable key starting with `sb_publishable_` (never a secret or service-role key) |
+
+Select **Production** for your live site and **Preview** if you also want preview deployments configured. Save the variables, then redeploy. Vite reads them at build time, so changes do not reach an existing deployment. The build command is `npm run build` and the output directory is `dist/`.
 
 ## How records work
 

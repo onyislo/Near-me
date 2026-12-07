@@ -126,8 +126,8 @@ export default function App() {
     {modal && <Modal key={modal.type} title={dialogTitle[modal.type]} close={close}>
       {modal.type === 'setup' && <ol className="list-decimal space-y-2 pl-5 text-slate-700">
         <li>Run <code>supabase/schema.sql</code> in the Supabase SQL Editor.</li>
-        <li>Set the project URL and publishable key in <code>.env.local</code> using <code>.env.example</code>.</li>
-        <li>Create a staff user in Supabase Authentication and restart the app.</li>
+        <li>Set <code>VITE_SUPABASE_URL</code> and <code>VITE_SUPABASE_PUBLISHABLE_KEY</code> in your Vercel project’s Environment Variables, or in <code>.env.local</code> for local development.</li>
+        <li>Redeploy on Vercel or restart the local dev server, then sign in with a staff user from Supabase Authentication.</li>
       </ol>}
       {modal.type === 'signin' && <SignInForm done={close} />}
       {modal.type === 'sale' && records && <SaleForm products={records.products} done={() => saved('Sale recorded.')} addProduct={() => open('product')} close={close} refresh={refresh} />}

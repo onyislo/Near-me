@@ -1,7 +1,8 @@
 import { createClient } from '@supabase/supabase-js'
 
 function connect() {
-  const { VITE_SUPABASE_URL: url, VITE_SUPABASE_PUBLISHABLE_KEY: key } = import.meta.env
+  const url = import.meta.env.VITE_SUPABASE_URL?.trim()
+  const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim()
   if (!url || !key) return null
   try { return createClient(url, key) } catch { return null }
 }
