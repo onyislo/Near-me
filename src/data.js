@@ -23,7 +23,36 @@ export const methods = ['Cash', 'M-Pesa', 'Card', 'Bank transfer']
 export const cents = (value) => Math.round(Number(value) * 100)
 const numbers = new Intl.NumberFormat('en-KE', { maximumFractionDigits: 2 })
 export const money = (amount) => `KSh ${numbers.format(amount / 100)}`
+const buyingPrices = new Intl.NumberFormat('en-KE', { maximumFractionDigits: 6 })
+export const buyingPriceLabel = (price) => price == null ? 'Not recorded' : `KSh ${buyingPrices.format(price)}`
+export const maxBuyingTotal = (units) => Math.min(9999999999.99, cents(99999999.99) * units / 100)
+const microUnits = (price) => BigInt(Math.round(Number(price) * 1_000_000))
+const roundRatio = (amount, divisor) => (amount + divisor / 2n) / divisor
+
+export function averageBuyingPrice(product, units, purchaseTotal) {
+  const previousPrice = product.buying_price ?? null
+  if (units <= 0 || purchaseTotal == null) return previousPrice
+  const previousUnits = previousPrice == null ? 0 : Math.max(0, product.stock)
+  const previousCost = previousUnits ? microUnits(previousPrice) * BigInt(previousUnits) : 0n
+  const totalCost = previousCost + BigInt(cents(purchaseTotal)) * 10_000n
+  return Number(roundRatio(totalCost, BigInt(previousUnits + units))) / 1_000_000
+}
+
+export function saleMargin(items) {
+  if (!items.length || items.some((item) => item.unit_cost == null)) return null
+  let revenue = 0
+  let cost = 0n
+  for (const item of items) {
+    revenue += cents(item.unit_price) * item.quantity
+    cost += microUnits(item.unit_cost) * BigInt(item.quantity)
+  }
+  return revenue - Number(roundRatio(cost, 10_000n))
+}
+
+export const marginLabel = (margin) => margin == null ? 'Buying cost not recorded' : margin === 0 ? 'Break-even' : `Gross ${margin > 0 ? 'profit' : 'loss'}: ${money(Math.abs(margin))}`
 export const saleNumber = (id) => String(id).startsWith('pending:') ? `Pending sale ${id.slice(8, 16)}` : `NM-${String(id).padStart(4, '0')}`
+export const isOpeningRecord = (record) => record.opening_medicines != null
+export const customerRecordLabel = (record) => isOpeningRecord(record) ? (cents(record.total) > 0 ? 'Opening balance' : 'Earlier medicines') : saleNumber(record.id)
 export const billNumber = (id) => String(id).startsWith('pending:') ? `Pending bill ${id.slice(8, 16)}` : `SUP-${String(id).padStart(4, '0')}`
 export const isLow = (product) => product.stock <= product.reorder_level
 const businessDay = new Intl.DateTimeFormat('en-KE', { dateStyle: 'full', timeZone: 'Africa/Nairobi' })
@@ -46,7 +75,7 @@ export async function result(request) {
   return data
 }
 
-const insertTables = { add_product: 'products', add_customer: 'customers', add_supplier: 'suppliers' }
+const insertTables = { add_product: 'products', add_supplier: 'suppliers' }
 export function writeLiveRecord(operation, payload) {
   if (navigator.onLine === false) throw new Error('Turn on Keep an offline copy before editing offline.')
   const table = insertTables[operation]
@@ -77,7 +106,7 @@ export function offlineMedicineSales({ sales, products }, day) {
     units_sold: 0, sales_amount: 0, stock_remaining: product.stock, reorder_level: product.reorder_level,
   }]))
   for (const sale of sales) {
-    if (dateKey(new Date(sale.created_at)) !== day) continue
+    if (isOpeningRecord(sale) || dateKey(new Date(sale.created_at)) !== day) continue
     for (const item of sale.sale_items) {
       const row = rows.get(item.product_id)
       if (!row) continue
@@ -119,12 +148,12 @@ function accountTotals(contacts, records, key) {
 
 export async function loadRecords() {
   const [products, rawSales, payments, customers, suppliers, rawBills, supplierPayments] = await Promise.all([
-    read('products', 'id,name,sku,price,stock,reorder_level'),
-    read('sales', 'id,reference,total,created_at,customer_id,sale_items(id,product_id,product_name,quantity,unit_price)'),
+    read('products', 'id,name,sku,price,buying_price,stock,reorder_level'),
+    read('sales', 'id,reference,total,created_at,customer_id,opening_medicines,sale_items(id,product_id,product_name,quantity,unit_price,unit_cost)'),
     read('payments', 'id,sale_id,amount,method,created_at'),
     read('customers', 'id,name,phone'),
     read('suppliers', 'id,name,phone'),
-    read('supplier_bills', 'id,supplier_id,reference,total,due_on,created_at'),
+    read('supplier_bills', 'id,supplier_id,reference,total,due_on,created_at,delivery_items'),
     read('supplier_payments', 'id,bill_id,amount,method,created_at'),
   ])
   return assembleRecords({ products, rawSales, payments, customers, suppliers, rawBills, supplierPayments })
@@ -134,7 +163,9 @@ export function assembleRecords({ products, rawSales, payments, customers, suppl
   const bySale = groupBy(payments, 'sale_id')
   const byBill = groupBy(supplierPayments, 'bill_id')
   const customersById = new Map(customers.map((customer) => [customer.id, customer]))
-  const sales = rawSales.map((sale) => ({ ...withPayments(sale, bySale.get(sale.id)), customer: customersById.get(sale.customer_id) }))
+  const sales = rawSales.map((sale) => ({
+    ...withPayments(sale, bySale.get(sale.id)), customer: customersById.get(sale.customer_id), margin: saleMargin(sale.sale_items),
+  }))
   const bills = rawBills.map((bill) => withPayments(bill, byBill.get(bill.id)))
   return {
     products: [...products].sort((left, right) => left.name.localeCompare(right.name)),
@@ -149,18 +180,25 @@ export function assembleRecords({ products, rawSales, payments, customers, suppl
 export function dashboardStats({ sales, payments, products }, now = new Date()) {
   const days = Array.from({ length: 7 }, (_, index) => {
     const day = new Date(now.getTime() - (6 - index) * 86_400_000)
-    return { key: dateKey(day), date: dateLabel(day), label: weekday.format(day), sales: 0, collections: 0, saleCount: 0, paymentCount: 0 }
+    return { key: dateKey(day), date: dateLabel(day), label: weekday.format(day), sales: 0, collections: 0, saleCount: 0, paymentCount: 0, margin: 0, salesWithoutCost: 0 }
   })
   const byDate = new Map(days.map((day) => [day.date, day]))
   const paymentStatus = { Paid: 0, 'Part-paid': 0, Unpaid: 0 }
   let outstanding = 0
+  let openCount = 0
   for (const sale of sales) {
+    if (sale.balance > 0) {
+      outstanding += sale.balance
+      openCount += 1
+    }
+    if (isOpeningRecord(sale)) continue
     paymentStatus[sale.status] += 1
-    if (sale.balance > 0) outstanding += sale.balance
     const day = byDate.get(dateLabel(sale.created_at))
     if (day) {
       day.sales += cents(sale.total)
       day.saleCount += 1
+      if (sale.margin == null) day.salesWithoutCost += 1
+      else day.margin += sale.margin
     }
   }
   for (const payment of payments) {
@@ -176,7 +214,7 @@ export function dashboardStats({ sales, payments, products }, now = new Date()) 
     today: days.at(-1),
     paymentStatus,
     outstanding,
-    openCount: paymentStatus['Part-paid'] + paymentStatus.Unpaid,
+    openCount,
     lowStock,
     outOfStock: lowStock.filter((product) => product.stock === 0).length,
   }

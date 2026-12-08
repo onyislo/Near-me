@@ -1,10 +1,10 @@
-import { assembleRecords, cents } from './data'
+import { assembleRecords, averageBuyingPrice, cents } from './data'
 
 export const editLabels = {
   add_product: 'Add medicine', update_product: 'Edit medicine', change_stock: 'Change stock',
   add_customer: 'Add customer', add_supplier: 'Add supplier', create_sale: 'Record sale',
   link_sale_customer: 'Link customer', record_payment: 'Record customer payment',
-  create_supplier_bill: 'Record supplier bill', record_supplier_payment: 'Record supplier payment',
+  add_supplier_with_delivery: 'Add supplier and delivery', create_supplier_bill: 'Record supplier bill', record_supplier_payment: 'Record supplier payment',
 }
 
 export function projectRecords({ records, changes, resolved }) {
@@ -27,12 +27,22 @@ export function projectRecords({ records, changes, resolved }) {
     switch (operation) {
       case 'add_product': products.set(id, { id, ...payload }); break
       case 'update_product':
-        if (product) products.set(product.id, { ...product, name: payload.p_name, sku: payload.p_sku, price: payload.p_price, reorder_level: payload.p_reorder_level })
+        if (product) products.set(product.id, { ...product, name: payload.p_name, sku: payload.p_sku, price: payload.p_price,
+          buying_price: payload.p_buying_price ?? product.buying_price, reorder_level: payload.p_reorder_level })
         break
       case 'change_stock':
-        if (product) products.set(product.id, { ...product, stock: product.stock + payload.p_change })
+        if (product) products.set(product.id, { ...product, stock: product.stock + payload.p_change,
+          buying_price: averageBuyingPrice(product, payload.p_change, payload.p_purchase_total) })
         break
-      case 'add_customer': customers.set(id, { id, ...payload }); break
+      case 'add_customer': {
+        customers.set(id, { id, name: payload.p_name ?? payload.name, phone: payload.p_phone ?? payload.phone ?? null })
+        const debt = payload.p_opening_debt ?? 0
+        const medicines = payload.p_opening_medicines ?? []
+        if (debt > 0 || medicines.length) sales.set(temporaryId, {
+          id: temporaryId, customer_id: id, total: debt, opening_medicines: medicines, sale_items: [], created_at: occurredAt,
+        })
+        break
+      }
       case 'add_supplier': suppliers.set(id, { id, ...payload }); break
       case 'create_sale': {
         const customerId = payload.p_customer_id ?? (payload.p_customer_name ? id : null)
@@ -40,7 +50,7 @@ export function projectRecords({ records, changes, resolved }) {
         const items = payload.p_items.map((item) => {
           const row = products.get(item.product_id)
           if (row) products.set(row.id, { ...row, stock: row.stock - item.quantity })
-          return { ...item, id: item.product_id, product_name: row?.name ?? 'Medicine' }
+          return { ...item, id: item.product_id, product_name: row?.name ?? 'Medicine', unit_cost: row?.buying_price ?? null }
         })
         sales.set(temporaryId, {
           id: temporaryId, reference: payload.p_reference, created_at: occurredAt, customer_id: customerId, sale_items: items,
@@ -60,10 +70,16 @@ export function projectRecords({ records, changes, resolved }) {
         if (sale) addPayment(payments, 'sale_id', sale.id, payload.p_amount, payload.p_method, occurredAt, id)
         break
       }
-      case 'create_supplier_bill':
-        bills.set(temporaryId, { id: temporaryId, supplier_id: payload.p_supplier_id, reference: payload.p_reference, total: payload.p_total, due_on: payload.p_due_on, created_at: occurredAt })
-        addPayment(supplierPayments, 'bill_id', temporaryId, payload.p_paid, payload.p_method, occurredAt, id)
+      case 'add_supplier_with_delivery':
+      case 'create_supplier_bill': {
+        const newSupplier = operation === 'add_supplier_with_delivery'
+        const bill = newSupplier ? payload.p_bill : payload
+        if (newSupplier) suppliers.set(id, { id, name: payload.p_name, phone: payload.p_phone })
+        bills.set(temporaryId, { id: temporaryId, supplier_id: newSupplier ? id : bill.p_supplier_id, reference: bill.p_reference, total: bill.p_total,
+          due_on: bill.p_due_on, created_at: occurredAt, delivery_items: bill.p_items ?? [] })
+        addPayment(supplierPayments, 'bill_id', temporaryId, bill.p_paid, bill.p_method, occurredAt, id)
         break
+      }
       case 'record_supplier_payment': {
         const bill = bills.get(resolve(payload.p_bill_id))
         if (bill) addPayment(supplierPayments, 'bill_id', bill.id, payload.p_amount, payload.p_method, occurredAt, id)

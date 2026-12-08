@@ -1,17 +1,20 @@
 import { useEffect, useMemo, useState } from 'react'
 import { CalendarDays, Database, Plus, WifiOff } from 'lucide-react'
-import { ContactForm, CustomerDetails, Customers, SupplierBill, SupplierBillForm, SupplierDetails, SupplierPaymentForm, Suppliers } from './accounts'
-import { billNumber, db, loadRecords, rememberedAccountId, result, saleNumber, todayLabel, writeLiveRecord } from './data'
-import { LinkCustomerForm, Modal, PaymentForm, ProductForm, RecordWriteAccess, SaleForm, SignInPage, StockForm } from './forms'
+import { CustomerDetails, CustomerForm, Customers, SupplierBill, SupplierBillForm, SupplierDetails, SupplierForm, SupplierPaymentForm, Suppliers } from './accounts'
+import { billNumber, customerRecordLabel, db, loadRecords, rememberedAccountId, result, todayLabel, writeLiveRecord } from './data'
+import { DeleteRecordForm, LinkCustomerForm, Modal, PaymentForm, ProductForm, RecordWriteAccess, SaleForm, SignInPage, StockForm } from './forms'
+import { Invoices } from './invoices'
 import { Layout, pages } from './layout'
 import { clearOfflineCopy, queueOfflineEdit, resolveSyncBlock, saveOfflineCopy, syncOfflineEdits, useOfflineCopy } from './offline'
 import { editLabels, projectRecords } from './offline-records'
 import { Overview } from './overview'
+import { RecordToast } from './record-toast'
 import { Inventory, Payments, Receipt, Sales } from './records'
 
 const descriptions = {
   overview: 'Track your sales, payments, and inventory in one place.',
   sales: 'Record a sale, see what was paid, and find past sales.',
+  invoices: 'Create, find, and print customer invoices.',
   inventory: 'Add a new medicine or add units to one you already sell.',
   payments: 'Record money received from customers and see what they still owe.',
   suppliers: 'Keep track of supplier bills, what you paid, and what is still due.',
@@ -19,6 +22,7 @@ const descriptions = {
 }
 const actions = {
   overview: ['Record sale', 'sale'], sales: ['Record sale', 'sale'],
+  invoices: ['Create invoice', 'sale'],
   inventory: ['Add medicine', 'product'], payments: ['Record customer payment', 'payment'],
   suppliers: ['Add supplier', 'supplier'],
   customers: ['Add customer', 'customer'],
@@ -96,6 +100,7 @@ export default function App() {
 
 function Dashboard({ user, connection, offlineCopy }) {
   const [page, setPage] = useState(readPage)
+  const [invoiceId, setInvoiceId] = useState(null)
   const [workspace, setWorkspace] = useState(null)
   const [version, setVersion] = useState(0)
   const [modal, setModal] = useState(null)
@@ -120,7 +125,9 @@ function Dashboard({ user, connection, offlineCopy }) {
   useEffect(() => {
     const followHash = () => {
       if (window.location.hash === '#workspace') return
-      setPage(readPage())
+      const nextPage = readPage()
+      setPage(nextPage)
+      if (nextPage !== 'invoices') setInvoiceId(null)
       window.scrollTo(0, 0)
     }
     window.addEventListener('hashchange', followHash)
@@ -160,10 +167,10 @@ function Dashboard({ user, connection, offlineCopy }) {
   }, [user.id, online, hasPending, blocked])
 
   const title = pages.find((item) => item.key === page).title
+  const invoicePage = page === 'invoices'
   const [actionLabel, actionType] = actions[page]
   const open = (type, value) => {
     if (!canWrite && !readDialogs.has(type)) return
-    setNotice(null)
     setModal({ type, value })
   }
   const close = () => setModal(null)
@@ -171,6 +178,7 @@ function Dashboard({ user, connection, offlineCopy }) {
   const showProduct = (product) => open('product', product)
   const showStock = (id) => open('stock', id)
   const showSupplier = (id) => open('supplierDetails', id)
+  const requestDelete = canWriteLive && !hasPending ? (target) => open('delete', target) : null
 
   useEffect(() => { document.title = `${title} | Near Me Pharmacy` }, [title])
 
@@ -209,6 +217,16 @@ function Dashboard({ user, connection, offlineCopy }) {
     }
   }
 
+  function savedSale(outcome) {
+    if (invoicePage) setInvoiceId(outcome?.queued ? null : outcome)
+    saved(invoicePage ? 'Invoice created.' : 'Sale recorded.')(outcome)
+  }
+
+  function selectInvoice(id) {
+    setInvoiceId(id)
+    window.scrollTo(0, 0)
+  }
+
   async function reviewSync(discard = false) {
     if (discard && !window.confirm('Remove this rejected change from this device? It was not saved to the server.')) return
     try {
@@ -224,15 +242,16 @@ function Dashboard({ user, connection, offlineCopy }) {
   const bill = ['supplierBill', 'supplierPayment'].includes(modal?.type) ? records?.bills.find(({ id }) => id === modal.value) : null
   const supplier = records?.suppliers.find(({ id }) => id === (bill?.supplier_id ?? modal?.value))
   const customer = modal?.type === 'customerDetails' ? records?.customers.find(({ id }) => id === modal.value) : null
+  const receipt = modal?.type === 'receipt' ? records?.sales.find(({ id }) => id === modal.value) : null
   const dialogTitle = {
-    sale: 'New sale', product: modal?.value ? 'Edit medicine' : 'Add medicine', stock: 'Change stock',
-    payment: 'Record customer payment', receipt: saleNumber(modal?.value), linkCustomer: 'Link customer to sale',
+    sale: invoicePage ? 'New invoice' : 'New sale', product: modal?.value ? 'Edit medicine' : 'Add medicine', stock: 'Change stock',
+    payment: 'Record customer payment', receipt: receipt ? customerRecordLabel(receipt) : 'Sale details', linkCustomer: 'Link customer to sale', delete: 'Delete record',
     customer: 'Add customer', customerDetails: customer?.name || 'Customer',
     supplier: 'Add supplier', supplierDetails: supplier?.name || 'Supplier',
     newBill: 'Record supplier bill', supplierBill: billNumber(modal?.value), supplierPayment: 'Record supplier payment',
   }
 
-  return <Layout page={page} user={user} onSignOut={signOut} offlineAccess={{ checked: keepOffline, disabled: !canToggleOfflineCopy, toggle: toggleOfflineCopy }}>
+  return <><Layout page={page} user={user} onSignOut={signOut} offlineAccess={{ checked: keepOffline, disabled: !canToggleOfflineCopy, toggle: toggleOfflineCopy }}>
     <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4 pb-1">
       <div>
         <p className="section-label mb-1.5">{page === 'overview' ? 'Operations dashboard' : 'Pharmacy workspace'}</p>
@@ -268,31 +287,29 @@ function Dashboard({ user, connection, offlineCopy }) {
       <div className="flex min-w-0 items-start gap-3"><Database size={19} className="mt-0.5 shrink-0 text-brand" /><div className="min-w-0"><p className="font-semibold">Could not load records</p><p className="break-words text-sm text-slate-700">{workspace.error}</p></div></div>
       <button type="button" className="text-link min-h-9" onClick={refresh}>Retry</button>
     </section>}
-    {notice && <div className={`flex items-center justify-between gap-2 rounded-lg p-3 ${notice.error ? 'bg-red-50 text-red-800' : 'bg-emerald-50 text-emerald-800'}`} role={notice.error ? 'alert' : 'status'}>
-      <span>{notice.text}</span><button type="button" className="font-semibold hover:underline" onClick={() => setNotice(null)}>Dismiss</button>
-    </div>}
-
     {page === 'overview' && <Overview records={records} emptyTitle={emptyTitle} onSale={showSale} onProduct={canWrite ? showProduct : undefined} readOnly={!canWriteLive || hasPending} />}
     {page === 'sales' && <Sales records={records} emptyTitle={emptyTitle} onSale={showSale} />}
+    {invoicePage && <Invoices records={records} emptyTitle={emptyTitle} selectedId={invoiceId} onSelect={selectInvoice} onPayment={canWrite ? (id) => open('payment', id) : undefined} />}
     {page === 'inventory' && <Inventory records={records} emptyTitle={emptyTitle} onProduct={canWrite ? showProduct : undefined} onStock={canWrite ? showStock : undefined} />}
     {page === 'payments' && <Payments records={records} emptyTitle={emptyTitle} onSale={showSale} />}
     {page === 'suppliers' && <Suppliers records={records} emptyTitle={emptyTitle} onSupplier={showSupplier} />}
     {page === 'customers' && <Customers records={records} emptyTitle={emptyTitle} onCustomer={(id) => open('customerDetails', id)} />}
 
-    {modal && <RecordWriteAccess.Provider value={{ canWrite, write }}><Modal key={modal.type} title={dialogTitle[modal.type]} close={close}>
-      {modal.type === 'sale' && records && <SaleForm products={records.products} customers={records.customers} done={saved('Sale recorded.')} addProduct={() => open('product')} close={close} refresh={refresh} />}
+    {modal && <RecordWriteAccess.Provider value={{ canWrite, write, requestDelete }}><Modal key={modal.type} title={dialogTitle[modal.type]} close={close}>
+      {modal.type === 'delete' && <DeleteRecordForm target={modal.value} done={saved('Record deleted.')} close={close} />}
+      {modal.type === 'sale' && records && <SaleForm label={invoicePage ? 'Create invoice' : undefined} products={records.products} customers={records.customers} done={savedSale} addProduct={() => open('product')} close={close} refresh={refresh} />}
       {modal.type === 'product' && records && <ProductForm product={modal.value} done={saved('Medicine saved.')} />}
       {modal.type === 'stock' && records && <StockForm product={records.products.find(({ id }) => id === modal.value)} done={saved('Stock updated.')} refresh={refresh} />}
       {modal.type === 'payment' && records && <PaymentForm sales={records.sales} saleId={modal.value} done={saved('Payment recorded.')} refresh={refresh} />}
-      {modal.type === 'receipt' && records && <Receipt sale={records.sales.find(({ id }) => id === modal.value)} onPayment={canWrite ? () => open('payment', modal.value) : undefined} onLinkCustomer={canWrite ? () => open('linkCustomer', modal.value) : undefined} />}
+      {modal.type === 'receipt' && records && <Receipt sale={receipt} onPayment={canWrite ? () => open('payment', modal.value) : undefined} onLinkCustomer={canWrite ? () => open('linkCustomer', modal.value) : undefined} />}
       {modal.type === 'linkCustomer' && records && <LinkCustomerForm customers={records.customers} saleId={modal.value} done={saved('Customer linked to sale.')} close={close} />}
-      {modal.type === 'customer' && <ContactForm kind="customer" done={saved('Customer added.')} />}
+      {modal.type === 'customer' && <CustomerForm products={records?.products} done={saved('Customer added.')} />}
       {modal.type === 'customerDetails' && <CustomerDetails customer={customer} onSale={showSale} />}
-      {modal.type === 'supplier' && <ContactForm kind="supplier" done={saved('Supplier added.')} />}
+      {modal.type === 'supplier' && <SupplierForm products={records?.products} done={saved('Supplier added.')} />}
       {modal.type === 'supplierDetails' && <SupplierDetails supplier={supplier} onAddBill={canWrite ? () => open('newBill', modal.value) : undefined} onBill={(id) => open('supplierBill', id)} />}
-      {modal.type === 'newBill' && records && <SupplierBillForm suppliers={records.suppliers} supplierId={modal.value} done={saved('Supplier bill recorded.')} />}
+      {modal.type === 'newBill' && records && <SupplierBillForm suppliers={records.suppliers} products={records.products} supplierId={modal.value} done={saved('Supplier bill recorded.')} />}
       {modal.type === 'supplierBill' && <SupplierBill bill={bill} supplier={supplier} onPayment={canWrite ? () => open('supplierPayment', modal.value) : undefined} />}
       {modal.type === 'supplierPayment' && <SupplierPaymentForm bill={bill} supplier={supplier} done={saved('Supplier payment recorded.')} refresh={refresh} />}
     </Modal></RecordWriteAccess.Provider>}
-  </Layout>
+  </Layout><RecordToast notice={notice} setNotice={setNotice} /></>
 }

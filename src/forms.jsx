@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useId, useRef, useState } from 'react'
 import { LazyMotion, domAnimation, m, useReducedMotion } from 'framer-motion'
 import { Eye, EyeOff, Plus, Trash2, X } from 'lucide-react'
-import { cents, db, methods, money, result, saleNumber, writeLiveRecord } from './data'
+import { averageBuyingPrice, buyingPriceLabel, cents, customerRecordLabel, db, marginLabel, maxBuyingTotal, methods, money, result, saleMargin, saleNumber, writeLiveRecord } from './data'
 import { InstallApp } from './install'
 
 export const RecordWriteAccess = createContext({ canWrite: true, write: writeLiveRecord })
@@ -23,7 +23,7 @@ export function Modal({ title, close, children }) {
   </dialog>
 }
 
-export function Form({ save, done, label, disabled, onError, children }) {
+export function Form({ save, done, label, disabled, onError, danger, children }) {
   const { canWrite } = useContext(RecordWriteAccess)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -48,9 +48,39 @@ export function Form({ save, done, label, disabled, onError, children }) {
     <fieldset disabled={busy || disabled || !canWrite} className="min-w-0 space-y-4">
       {children}
       {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
-      <button type="submit" className="primary w-full sm:w-auto">{busy ? 'Please wait…' : label}</button>
+      <button type="submit" className={`primary w-full sm:w-auto${danger ? ' bg-red-700 hover:bg-red-800' : ''}`}>{busy ? 'Please wait…' : label}</button>
     </fieldset>
   </form>
+}
+
+const deletions = {
+  sale: ['sale', 'This removes the sale and its logged payments. Units are returned to medicines still listed in Stock. It does not refund money.'],
+  opening_balance: ['opening record', 'This removes the opening balance, past medicine list, and any payments linked to it. Stock will not change.'],
+  payment: ['payment', 'This removes the payment from your records and increases the balance owed. It does not refund money.'],
+  product: ['medicine', 'This removes the medicine and its stock count. Past sales keep their medicine names and amounts.'],
+  customer: ['customer', 'Remove this customer’s sales and opening record first.'],
+  supplier: ['supplier', 'Remove this supplier’s bills first.'],
+  supplier_bill: ['bill', 'This removes the bill and its logged payments. Stock will not change.'],
+  supplier_payment: ['payment', 'This removes the payment from the bill and increases the amount still to pay. It does not reverse the payment.'],
+}
+
+export function DeleteRecordButton({ kind, id, name }) {
+  const { requestDelete } = useContext(RecordWriteAccess)
+  return requestDelete ? <button type="button" className="min-h-9 rounded-lg px-2 text-sm font-semibold text-red-700 hover:bg-red-50 hover:underline"
+    onClick={() => requestDelete({ kind, id, name })}>Delete {deletions[kind][0]}</button> : null
+}
+
+export function DeleteRecordForm({ target, done, close }) {
+  const { requestDelete } = useContext(RecordWriteAccess)
+  const [label, warning] = deletions[target.kind]
+  return <div className="space-y-4">
+    <p className="break-words font-semibold">Delete {label}: {target.name}?</p>
+    <p className="text-slate-600">{warning} This cannot be undone.</p>
+    {!requestDelete && <p role="status" className="rounded-lg bg-amber-50 p-3 text-amber-900">Connect and sync pending changes before deleting records.</p>}
+    <Form danger label="Delete permanently" disabled={!requestDelete} done={done}
+      save={() => writeLiveRecord('delete_record', { p_kind: target.kind, p_id: String(target.id) })} />
+    <button type="button" className="secondary w-full sm:w-auto" onClick={close}>Cancel</button>
+  </div>
 }
 
 export function Field({ label, hint, children, ...props }) {
@@ -60,7 +90,15 @@ export function Field({ label, hint, children, ...props }) {
   </label>
 }
 
-export function MethodField() {
+export function MethodField({ showChoices = false }) {
+  if (showChoices) return <fieldset className="min-w-0">
+    <legend className="mb-1.5 font-medium text-slate-700">Payment method</legend>
+    <div className="grid grid-cols-2 gap-2">
+      {methods.map((method) => <label key={method} className="flex min-h-10 cursor-pointer items-center gap-2 rounded-lg border border-slate-300 px-2.5 font-medium text-slate-700 has-[:checked]:border-brand has-[:checked]:bg-blue-50">
+        <input type="radio" name="method" value={method} defaultChecked={method === 'Cash'} className="size-4 shrink-0 accent-brand" required />{method}
+      </label>)}
+    </div>
+  </fieldset>
   return <Field label="Payment method"><select className="field" name="method">{methods.map((method) => <option key={method}>{method}</option>)}</select></Field>
 }
 
@@ -120,7 +158,7 @@ export function SignInPage({ authReady, online }) {
         {!db && <p role="alert" className="rounded-lg bg-blue-50 p-3 text-slate-700">Sign-in is unavailable until the Supabase project URL and publishable key are configured.</p>}
         {db && online === false && <p role="status" className="rounded-lg bg-blue-50 p-3 text-slate-700">You’re offline. Connect to the internet to sign in.</p>}
         <Form label="Sign in" disabled={!db || online === false} save={(values) => result(db.auth.signInWithPassword({ email: values.get('email').trim(), password: values.get('password') }))}>
-          <Field label="Email" name="email" type="email" autoComplete="username" defaultValue="admin@nearme.co.ke" required />
+          <Field label="Email" name="email" type="email" autoComplete="username" required />
           <PasswordField />
         </Form>
       </>}
@@ -131,27 +169,38 @@ export function SignInPage({ authReady, online }) {
 
 export function ProductForm({ product, done }) {
   const write = useRecordWrite()
+  const [stock, setStock] = useState('0')
+  const units = Number(stock)
   async function save(values) {
     const name = values.get('name').trim()
     if (!name) throw new Error('Enter the medicine name.')
     const sku = values.get('sku').trim() || null
     const price = Number(values.get('price'))
     const reorder = Number(values.get('reorder'))
+    const enteredCost = values.get('buyingCost')
+    const buyingCost = enteredCost ? Number(enteredCost) : null
     if (product) {
-      return write('update_product', { p_product_id: product.id, p_name: name, p_sku: sku, p_price: price, p_reorder_level: reorder, p_stock_change: 0 },
-        { name: product.name, sku: product.sku, price: product.price, reorder_level: product.reorder_level })
+      return write('update_product', {
+        p_product_id: product.id, p_name: name, p_sku: sku, p_price: price, p_buying_price: buyingCost, p_reorder_level: reorder, p_stock_change: 0,
+      }, { name: product.name, sku: product.sku, price: product.price, buying_price: product.buying_price ?? null, reorder_level: product.reorder_level })
     }
-    return write('add_product', { name, sku, price, stock: Number(values.get('stock')), reorder_level: reorder })
+    const buyingPrice = averageBuyingPrice({ stock: 0 }, units, buyingCost)
+    return write('add_product', { name, sku, price, buying_price: buyingPrice, stock: units, reorder_level: reorder })
   }
   return <Form label={product ? 'Save changes' : 'Add medicine'} save={save} done={done}>
     <Field label="Medicine name" name="name" placeholder="e.g. Paracetamol 500 mg" maxLength={100} defaultValue={product?.name} required />
     <Field label="Selling price per unit (KSh)" name="price" type="number" min="0" max="99999999.99" step="0.01" defaultValue={product?.price} required />
-    {!product && <Field label="Units in stock now" name="stock" type="number" min="0" max="10000000" defaultValue="0" hint="Count stock the way you sell it: by tablet, pack or bottle." required />}
+    {!product && <Field label="Units in stock now" type="number" min="0" max="10000000" value={stock} onChange={(event) => setStock(event.target.value)} hint="Count stock the way you sell it: by tablet, pack or bottle." required />}
+    <Field label={product ? 'Buying cost per unit (KSh, optional)' : 'Total buying cost (KSh, optional)'}
+      name="buyingCost" type="number" min="0" max={product ? 99999999.99 : maxBuyingTotal(units)} step="0.01" disabled={!product && !units}
+      hint={product ? (product.buying_price == null ? 'Enter what you paid per unit for existing stock.' : `Current average: ${buyingPriceLabel(product.buying_price)} per unit. Leave blank to keep it.`)
+        : 'Enter the number of units above, then what you paid for the entire batch.'} />
     <details className="space-y-3 rounded-lg border border-slate-200 p-3">
       <summary className="cursor-pointer font-medium text-slate-700">Item code and low-stock reminder</summary>
       <Field label="Item code (optional)" name="sku" maxLength={40} defaultValue={product?.sku || ''} />
       <Field label="Show a low-stock alert when this many units are left" name="reorder" type="number" min="0" max="10000000" defaultValue={product?.reorder_level ?? 5} required />
     </details>
+    {product && <DeleteRecordButton kind="product" id={product.id} name={product.name} />}
   </Form>
 }
 
@@ -163,19 +212,23 @@ export function StockForm({ product, done, refresh }) {
   const removing = direction === 'remove'
   const limit = removing ? product.stock : 10000000 - product.stock
   const after = product.stock + (removing ? -1 : 1) * Number(quantity)
-  return <Form label={removing ? 'Remove stock' : 'Add stock'} done={done} onError={refresh} save={() => write('change_stock', {
+  return <Form label={removing ? 'Remove stock' : 'Add stock'} done={done} onError={refresh} save={(values) => write('change_stock', {
     p_product_id: product.id, p_change: (removing ? -1 : 1) * Number(quantity),
+    p_purchase_total: !removing && values.get('buyingCost') !== '' ? Number(values.get('buyingCost')) : null,
   })}>
     <p className="break-words text-slate-600"><strong className="text-ink">{product.name}</strong> · {product.stock} units in stock now</p>
     <Field label="What do you want to do?"><select className="field" value={direction} onChange={(event) => { setDirection(event.target.value); setQuantity('') }}>
       <option value="add">Add units</option><option value="remove" disabled={!product.stock}>Remove units</option>
     </select></Field>
     <Field label={removing ? 'Units to remove' : 'Units to add'} type="number" min="1" max={limit} step="1" value={quantity} onChange={(event) => setQuantity(event.target.value)} required />
+    {!removing && <Field label="Total buying cost (KSh, optional)" name="buyingCost" type="number" min="0" max={maxBuyingTotal(Number(quantity))} step="0.01"
+      hint={product.buying_price != null ? `What you paid for all added units. Leave blank if the cost is still ${buyingPriceLabel(product.buying_price)} per unit.`
+        : product.stock > 0 ? 'Enter what you paid for all added units. This also estimates the cost of the units already in stock.' : 'Enter what you paid for all added units.'} />}
     {Number.isInteger(Number(quantity)) && Number(quantity) > 0 && Number(quantity) <= limit && <p className="rounded-lg bg-blue-50 p-3 text-brand">In stock after saving: <strong>{after} units</strong></p>}
   </Form>
 }
 
-export function SaleForm({ products, customers, done, addProduct, close, refresh }) {
+export function SaleForm({ products, customers, done, addProduct, close, refresh, label = 'Record sale' }) {
   const write = useRecordWrite()
   const [lines, setLines] = useState([{ key: 1, id: '', quantity: '1' }])
   const nextKey = useRef(2)
@@ -186,6 +239,14 @@ export function SaleForm({ products, customers, done, addProduct, close, refresh
   const inStock = new Map(available.map((product) => [product.id, product]))
   const selectedProducts = new Set(lines.map((line) => line.id))
   const total = lines.reduce((sum, line) => sum + cents(inStock.get(line.id)?.price ?? 0) * Number(line.quantity), 0)
+  const complete = lines.every((line) => {
+    const product = inStock.get(line.id)
+    const quantity = Number(line.quantity)
+    return product && Number.isInteger(quantity) && quantity >= 1 && quantity <= Math.min(10000, product.stock)
+  })
+  const margin = complete ? saleMargin(lines.map(({ id, quantity }) => ({
+    quantity: Number(quantity), unit_price: inStock.get(id).price, unit_cost: inStock.get(id).buying_price,
+  }))) : null
   const paymentChoice = total === 0 || (payment === 'part' && total < 2) ? 'full' : payment
   const amountPaid = paymentChoice === 'full' ? total : paymentChoice === 'part' ? cents(paid) : 0
   const balance = total - amountPaid
@@ -207,7 +268,7 @@ export function SaleForm({ products, customers, done, addProduct, close, refresh
     {products.length ? <a href="#inventory" className="text-link" onClick={close}>Go to Stock</a> : <button type="button" className="primary" onClick={addProduct}>Add medicine</button>}
   </div>
 
-  return <Form label="Record sale" done={done} save={save} onError={refresh}>
+  return <Form label={label} done={done} save={save} onError={refresh}>
     {lines.map((line, index) => <div key={line.key} className="grid grid-cols-[minmax(0,1fr)_4.75rem_auto] items-end gap-2">
       <Field label={`Medicine ${index + 1}`}>
         <select className="field" value={line.id} onChange={(event) => changeLine(line.key, { id: event.target.value, quantity: '1' })} required>
@@ -223,11 +284,12 @@ export function SaleForm({ products, customers, done, addProduct, close, refresh
       <button type="button" className="text-link" disabled={lines.length >= Math.min(30, available.length) || lines.some((line) => !line.id)} onClick={() => setLines([...lines, { key: nextKey.current++, id: '', quantity: '1' }])}><Plus size={16} /> Add another medicine</button>
       <strong>Total: {money(total)}</strong>
     </div>
+    {complete && <p className="text-sm text-slate-600" aria-live="polite">{marginLabel(margin)}</p>}
     <Field label="How much did the customer pay?"><select className="field" value={paymentChoice} onChange={(event) => setPayment(event.target.value)}>
       <option value="full">Paid in full</option><option value="part" disabled={total < 2}>Paid some</option><option value="none" disabled={!total}>Will pay later</option>
     </select></Field>
     {paymentChoice === 'part' && <Field label="Amount paid now (KSh)" type="number" min="0.01" max={(total - 1) / 100} step="0.01" value={paid} onChange={(event) => setPaid(event.target.value)} required />}
-    {amountPaid > 0 && <MethodField />}
+    {amountPaid > 0 && <MethodField showChoices />}
     {balance > 0 && <p className="rounded-lg bg-amber-50 p-3 text-amber-900">Customer owes: <strong>{money(balance)}</strong></p>}
     <CustomerField customers={customers} selected={customer} onChange={setCustomer} required={balance > 0} allowNew />
     {customer === 'new' && <ContactFields kind="Customer" />}
@@ -258,9 +320,9 @@ export function PaymentForm({ sales, saleId, done, refresh }) {
   const sale = due.find((item) => String(item.id) === selected)
   if (!due.length) return <p className="text-slate-600">No customer payments are due.</p>
   return <Form label="Save payment" done={done} onError={refresh} save={(values) => write('record_payment', { p_sale_id: selected, p_amount: Number(values.get('amount')), p_method: values.get('method') })}>
-    <Field label="Sale"><select className="field" required value={selected} onChange={(event) => setSelected(event.target.value)}>
-      <option value="">Choose a sale that is not fully paid</option>
-      {due.map((item) => <option key={item.id} value={item.id}>{item.customer?.name || 'No customer recorded'} · {saleNumber(item.id)} · {money(item.balance)} due</option>)}
+    <Field label="Sale or opening balance"><select className="field" required value={selected} onChange={(event) => setSelected(event.target.value)}>
+      <option value="">Choose an unpaid balance</option>
+      {due.map((item) => <option key={item.id} value={item.id}>{item.customer?.name || 'No customer recorded'} · {customerRecordLabel(item)} · {money(item.balance)} due</option>)}
     </select></Field>
     {sale && <p className="rounded-lg bg-blue-50 p-3 text-brand">Customer still owes: <strong>{money(sale.balance)}</strong></p>}
     <Field key={`${selected}:${sale?.balance}`} label="Amount received (KSh)" name="amount" type="number" min="0.01" max={sale ? sale.balance / 100 : undefined}

@@ -4,11 +4,13 @@ A blue-and-white React and Tailwind workspace for recording pharmacy sales, trac
 
 ## Setup
 
-1. In the Supabase SQL Editor, run [`supabase/schema.sql`](supabase/schema.sql), [`supabase/pharmacy-workflows.sql`](supabase/pharmacy-workflows.sql), and [`supabase/offline-sync.sql`](supabase/offline-sync.sql) in that order. On an existing project, run only the files you have not applied yet. The offline sync migration keeps existing records.
-2. In **Authentication → Users**, create and confirm `admin@nearme.co.ke` if needed. For an existing workspace, keep its current user so its records stay attached. Run [`supabase/set-admin-password.sql`](supabase/set-admin-password.sql) once in the same project's SQL Editor to set the admin password. Disable public sign-ups if only invited staff should use the project.
+1. Copy the entire contents of [`supabase/setup.sql`](supabase/setup.sql) into the Supabase SQL Editor and run it. This one file installs the app schema on a new project or applies the missing migrations on an existing Near Me project. It keeps existing records and does not change sign-in credentials.
+2. In **Authentication → Users**, use an existing email and password account or create and confirm one. For an existing workspace, keep using its current account so its records stay attached. Disable public sign-ups if only invited staff should use the project.
 3. Copy `.env.example` to `.env.local`. Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` from the Supabase project's connection settings. Never use a personal access token, secret key, or service-role key in the frontend.
 4. With Node.js 22.12 or newer, run `npm ci` and `npm run dev`. To open the dev site on your phone, run `npm run dev -- --host 0.0.0.0` on a trusted network and use the displayed network URL.
-5. Open the staff sign-in page at `/#signin`. After signing in, choose **Stock → Add medicine** before recording your first sale. To sign out, open the profile menu at the top right.
+5. Open the staff sign-in page at `/#signin` and enter the email and password for your staff account. After signing in, choose **Stock → Add medicine** before recording your first sale. To sign out, open the profile menu at the top right.
+
+After editing a SQL migration, refresh the all-in-one file with `npm run db:setup`.
 
 ## Deploy on Vercel
 
@@ -58,10 +60,12 @@ To build the Windows installer locally on Windows, configure `.env.local`, run `
 
 ## How records work
 
-- **Stock**: Add a medicine with its selling price and the number of units you have. For a medicine already listed, choose **Add stock** and enter how many units to add. Choose **Remove units** in the same form to correct a count.
-- **Sales**: Choose **Record sale**, select medicines and quantities, and choose **Paid in full**, **Paid some**, or **Will pay later**. If money is still owed, select or add the customer. Saving the sale deducts stock and records any initial payment together.
-- **Customers** shows who owes money and how much. Open a sale from the customer’s details or **Payments** to record money they pay later. For an older unpaid sale without a name, open the sale and choose **Link customer**.
-- **Suppliers**: Add the supplier, then choose **Record supplier bill**. Enter the full bill, how much you paid now, and an optional due date. Open a supplier’s bill to record later payments. Add the units separately in **Stock**; record each bill only once, even if it covers several medicines.
-- **Overview** shows sales, customer payments received, stock alerts, and total customer debt. Debt appears as a negative amount and moves toward zero when customers pay. **Medicine sales by day** shows units sold by Nairobi date and how many units are in stock now. Search by name or item code to find medicines that did not sell on that day.
+- **Stock**: When adding a medicine with stock or adding more units, enter the total you paid for that batch, separately from the selling price per unit. Restocks update the average buying cost of the units on hand. If the existing units have no cost recorded, the new unit cost is also used to estimate theirs; use **Edit medicine** first if you know their cost. Choose **Remove units** to correct a stock count.
+- **Sales**: Choose **Record sale**, select medicines and quantities, and choose **Paid in full**, **Paid some**, or **Will pay later**. If money is still owed, select or add the customer. The sale saves the cost of each medicine so later restocks or payments don’t change its gross profit or loss. This is sales value minus medicine cost, before other expenses. A sale without a recorded buying cost doesn’t show a margin.
+- **Invoices**: Open any recorded sale as an invoice, or choose **Create invoice** to record a new sale. Both views use the same record, so stock is only deducted once. Search by invoice, sale number, or customer, then use **Print / Save PDF** in your browser. Sync pending sales and payments first. The invoice shows amounts charged, paid, and due, not internal buying costs.
+- **Customers**: When adding a customer, choose **No debt** or enter the amount they already owe. You can also list the medicines and quantities they already took. This history doesn’t deduct stock or count as a new sale. Open their opening balance or sale from **Customers** or **Payments** to record a later payment. For an older unpaid sale without a name, open it and choose **Link customer**.
+- **Suppliers**: Add a supplier with or without their first delivery. List what was supplied, the quantities, and the cost of each line, or enter the bill total without itemizing. Choose **Not paid yet**, **Paid part**, or **Paid in full**. Open the bill to see its items and balance or record later payments. Add units separately in **Stock** if they are not counted yet.
+- **Overview** shows sales, customer payments received, stock alerts, and total customer debt. Debt appears as a negative amount and moves toward zero when customers pay. Select a day in **Weekly activity** to see gross profit or loss for sales with recorded buying costs. **Medicine sales by day** shows units sold by Nairobi date and how many units are in stock now.
 - Amounts are in KSh and daily totals use Nairobi time. Payment methods are labels for money paid outside the app; supplier payments are kept separate from customer money received.
+- **Delete records**: While online with no pending edits, open a record’s details or **Edit medicine** and confirm the deletion. Deleting a sale returns units to medicines that are still listed and removes its logged payments, without refunding money. Remove linked sales, opening records, or bills before deleting a customer or supplier.
 - Each Supabase account has its own records, protected by row-level security. This version does not share records across staff accounts or store patient or prescription records.

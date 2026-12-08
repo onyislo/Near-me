@@ -51,3 +51,12 @@ body:has(.navigation-drawer[open]) { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) {
   .navigation-drawer[open] { animation: none; }
 }
+
+@media print {
+  #root:has(.invoice-sheet) > :not(#workspace),
+  #workspace:has(> .invoice-sheet) > :not(.invoice-sheet) { display: none !important; }
+  #workspace:has(> .invoice-sheet) { max-width: none; width: auto; margin: 0; padding: 0; }
+  #workspace > .invoice-sheet { margin: 0; padding: 0; border: 0; box-shadow: none; color: black; }
+  .invoice-sheet .overflow-x-auto { overflow: visible; }
+  .invoice-sheet tr, .invoice-totals { break-inside: avoid; }
+}

@@ -1,10 +1,11 @@
 import { useRef, useState } from 'react'
-import { Box, LayoutGrid, LogOut, Menu, ReceiptText, Truck, UserRound, UsersRound, Wallet, X } from 'lucide-react'
+import { Box, FileText, LayoutGrid, LogOut, Menu, ReceiptText, Truck, UserRound, UsersRound, Wallet, X } from 'lucide-react'
 import { InstallApp } from './install'
 
 export const pages = [
   { key: 'overview', title: 'Overview', icon: LayoutGrid },
   { key: 'sales', title: 'Sales', icon: ReceiptText },
+  { key: 'invoices', title: 'Invoices', icon: FileText },
   { key: 'inventory', title: 'Stock', icon: Box },
   { key: 'customers', title: 'Customers', icon: UsersRound },
   { key: 'suppliers', title: 'Suppliers', icon: Truck },

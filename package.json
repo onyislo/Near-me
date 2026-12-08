@@ -8,6 +8,7 @@
   "engines": { "node": ">=22.12.0" },
   "scripts": {
     "dev": "vite",
+    "db:setup": "node supabase/build-setup.mjs",
     "build": "vite build",
     "build:native": "vite build --mode native --base ./ --outDir dist-native",
     "build:windows": "npm run build:native && electron-builder --win --x64 --publish never",
