@@ -1,0 +1,16 @@
+appId: ke.co.nearme.pharmacy
+productName: Near Me Pharmacy
+electronVersion: 45.6.1
+npmRebuild: false
+directories:
+  output: installers
+files:
+  - desktop/main.cjs
+  - dist-native/**
+  - '!node_modules/**'
+win:
+  icon: public/icons/app-512.png
+  target: nsis
+nsis:
+  artifactName: Near-Me-Pharmacy-Windows-x64-Setup.${ext}
+  oneClick: false

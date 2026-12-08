@@ -1,18 +1,30 @@
 import { createClient } from '@supabase/supabase-js'
 
+export const backendUrl = import.meta.env.VITE_SUPABASE_URL?.trim()
+let authStorageKey
+
 function connect() {
-  const url = import.meta.env.VITE_SUPABASE_URL?.trim()
   const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim()
-  if (!url || !key) return null
-  try { return createClient(url, key) } catch { return null }
+  if (!backendUrl || !key) return null
+  try {
+    authStorageKey = `sb-${new URL(backendUrl).hostname.split('.')[0]}-auth-token`
+    return createClient(backendUrl, key, { auth: { storageKey: authStorageKey } })
+  } catch { return null }
 }
 
 export const db = connect()
+
+export function rememberedAccountId() {
+  if (!db) return null
+  try { return JSON.parse(window.localStorage.getItem(authStorageKey))?.user?.id ?? null } catch { return null }
+}
+
 export const methods = ['Cash', 'M-Pesa', 'Card', 'Bank transfer']
 export const cents = (value) => Math.round(Number(value) * 100)
 const numbers = new Intl.NumberFormat('en-KE', { maximumFractionDigits: 2 })
 export const money = (amount) => `KSh ${numbers.format(amount / 100)}`
-export const saleNumber = (id) => `NM-${String(id).padStart(4, '0')}`
+export const saleNumber = (id) => String(id).startsWith('pending:') ? `Pending sale ${id.slice(8, 16)}` : `NM-${String(id).padStart(4, '0')}`
+export const billNumber = (id) => String(id).startsWith('pending:') ? `Pending bill ${id.slice(8, 16)}` : `SUP-${String(id).padStart(4, '0')}`
 export const isLow = (product) => product.stock <= product.reorder_level
 const businessDay = new Intl.DateTimeFormat('en-KE', { dateStyle: 'full', timeZone: 'Africa/Nairobi' })
 const shortDay = new Intl.DateTimeFormat('en-KE', { dateStyle: 'medium', timeZone: 'Africa/Nairobi' })
@@ -26,10 +38,19 @@ function dateKey(date) {
   return `${year}-${month}-${day}`
 }
 
+export const todayKey = () => dateKey(new Date())
+
 export async function result(request) {
-  const { data, error } = await request
-  if (error) throw new Error(error.message)
+  const { data, error, status } = await request
+  if (error) throw Object.assign(new Error(error.message), { status, code: error.code })
   return data
+}
+
+const insertTables = { add_product: 'products', add_customer: 'customers', add_supplier: 'suppliers' }
+export function writeLiveRecord(operation, payload) {
+  if (navigator.onLine === false) throw new Error('Turn on Keep an offline copy before editing offline.')
+  const table = insertTables[operation]
+  return result(table ? db.from(table).insert(payload) : db.rpc(operation, payload))
 }
 
 async function readPages(createQuery, key = 'id') {
@@ -50,25 +71,78 @@ export function loadMedicineSales(day) {
   return readPages(() => db.rpc('daily_medicine_sales', { p_day: day }), 'product_id')
 }
 
-export async function loadRecords() {
-  const [products, sales, payments] = await Promise.all([
-    read('products', 'id,name,sku,price,stock,reorder_level'),
-    read('sales', 'id,reference,total,created_at,sale_items(id,product_name,quantity,unit_price)'),
-    read('payments', 'id,sale_id,amount,method,created_at'),
-  ])
-  const bySale = new Map()
-  for (const payment of payments) {
-    if (!bySale.has(payment.sale_id)) bySale.set(payment.sale_id, [])
-    bySale.get(payment.sale_id).push(payment)
+export function offlineMedicineSales({ sales, products }, day) {
+  const rows = new Map(products.map((product) => [product.id, {
+    product_id: product.id, product_name: product.name, sku: product.sku,
+    units_sold: 0, sales_amount: 0, stock_remaining: product.stock, reorder_level: product.reorder_level,
+  }]))
+  for (const sale of sales) {
+    if (dateKey(new Date(sale.created_at)) !== day) continue
+    for (const item of sale.sale_items) {
+      const row = rows.get(item.product_id)
+      if (!row) continue
+      row.units_sold += item.quantity
+      row.sales_amount += cents(item.unit_price) * item.quantity
+    }
   }
+  return [...rows.values()].map((row) => ({ ...row, sales_amount: row.sales_amount / 100 }))
+}
+
+function groupBy(rows, key) {
+  const groups = new Map()
+  for (const row of rows) {
+    const value = row[key]
+    if (!groups.has(value)) groups.set(value, [])
+    groups.get(value).push(row)
+  }
+  return groups
+}
+
+function withPayments(record, entries = []) {
+  const paid = entries.reduce((total, entry) => total + cents(entry.amount), 0)
+  const balance = cents(record.total) - paid
+  return { ...record, entries, paid, balance, status: balance === 0 ? 'Paid' : paid > 0 ? 'Part-paid' : 'Unpaid' }
+}
+
+function accountTotals(contacts, records, key) {
+  const byContact = groupBy(records, key)
+  return contacts.map((contact) => {
+    const transactions = byContact.get(contact.id) ?? []
+    return {
+      ...contact,
+      transactions,
+      paid: transactions.reduce((total, record) => total + record.paid, 0),
+      balance: transactions.reduce((total, record) => total + record.balance, 0),
+    }
+  }).sort((left, right) => left.name.localeCompare(right.name))
+}
+
+export async function loadRecords() {
+  const [products, rawSales, payments, customers, suppliers, rawBills, supplierPayments] = await Promise.all([
+    read('products', 'id,name,sku,price,stock,reorder_level'),
+    read('sales', 'id,reference,total,created_at,customer_id,sale_items(id,product_id,product_name,quantity,unit_price)'),
+    read('payments', 'id,sale_id,amount,method,created_at'),
+    read('customers', 'id,name,phone'),
+    read('suppliers', 'id,name,phone'),
+    read('supplier_bills', 'id,supplier_id,reference,total,due_on,created_at'),
+    read('supplier_payments', 'id,bill_id,amount,method,created_at'),
+  ])
+  return assembleRecords({ products, rawSales, payments, customers, suppliers, rawBills, supplierPayments })
+}
+
+export function assembleRecords({ products, rawSales, payments, customers, suppliers, rawBills, supplierPayments }) {
+  const bySale = groupBy(payments, 'sale_id')
+  const byBill = groupBy(supplierPayments, 'bill_id')
+  const customersById = new Map(customers.map((customer) => [customer.id, customer]))
+  const sales = rawSales.map((sale) => ({ ...withPayments(sale, bySale.get(sale.id)), customer: customersById.get(sale.customer_id) }))
+  const bills = rawBills.map((bill) => withPayments(bill, byBill.get(bill.id)))
   return {
-    products: products.sort((left, right) => left.name.localeCompare(right.name)),
-    sales: sales.map((sale) => {
-      const entries = bySale.get(sale.id) || []
-      const balance = cents(sale.total) - entries.reduce((total, entry) => total + cents(entry.amount), 0)
-      return { ...sale, entries, balance, status: balance === 0 ? 'Paid' : entries.length ? 'Part-paid' : 'Unpaid' }
-    }),
+    products: [...products].sort((left, right) => left.name.localeCompare(right.name)),
+    sales,
     payments,
+    customers: accountTotals(customers, sales, 'customer_id'),
+    suppliers: accountTotals(suppliers, bills, 'supplier_id'),
+    bills,
   }
 }
 

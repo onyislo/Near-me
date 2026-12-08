@@ -1,16 +1,19 @@
 import { useRef, useState } from 'react'
-import { Box, LayoutGrid, LogOut, Menu, ReceiptText, UserRound, Wallet, X } from 'lucide-react'
+import { Box, LayoutGrid, LogOut, Menu, ReceiptText, Truck, UserRound, UsersRound, Wallet, X } from 'lucide-react'
+import { InstallApp } from './install'
 
 export const pages = [
   { key: 'overview', title: 'Overview', icon: LayoutGrid },
-  { key: 'sales', title: 'Sales & Records', icon: ReceiptText },
-  { key: 'inventory', title: 'Inventory', icon: Box },
+  { key: 'sales', title: 'Sales', icon: ReceiptText },
+  { key: 'inventory', title: 'Stock', icon: Box },
+  { key: 'customers', title: 'Customers', icon: UsersRound },
+  { key: 'suppliers', title: 'Suppliers', icon: Truck },
   { key: 'payments', title: 'Payments', icon: Wallet },
 ]
 
 function Brand({ onNavigate }) {
   return <a href="#overview" onClick={onNavigate} className="inline-flex shrink-0 items-center gap-2.5" aria-label="Near Me Pharmacy overview">
-    <img src="/mark.svg" alt="" width="36" height="36" className="size-9 shrink-0 sm:size-10" />
+    <img src={`${import.meta.env.BASE_URL}mark.svg`} alt="" width="36" height="36" className="size-9 shrink-0 sm:size-10" />
     <span className="whitespace-nowrap leading-tight">
       <strong className="block text-base font-bold tracking-tight sm:text-lg">Near Me</strong>
       <small className="block text-[0.6rem] font-bold uppercase tracking-[0.18em] text-brand">Pharmacy</small>
@@ -27,7 +30,7 @@ function Navigation({ page, onNavigate }) {
   </nav>
 }
 
-export function Layout({ page, user, onSignOut, children }) {
+export function Layout({ page, user, onSignOut, offlineAccess, children }) {
   const menu = useRef(null)
   const [menuOpen, setMenuOpen] = useState(false)
   const { email } = user
@@ -62,6 +65,14 @@ export function Layout({ page, user, onSignOut, children }) {
           </summary>
           <div className="panel absolute right-0 top-full mt-2 w-52 space-y-2 p-2 shadow-lg">
             {email && <p className="break-words border-b border-slate-100 px-2 pb-2 pt-1 text-xs text-slate-600">{email}</p>}
+            <div className="space-y-1 border-b border-slate-100 px-2 pb-2">
+              <label className="flex items-start gap-2 text-xs font-semibold">
+                <input type="checkbox" className="size-4 shrink-0 accent-brand" checked={offlineAccess.checked} disabled={offlineAccess.disabled}
+                  aria-describedby="offline-copy-help" onChange={offlineAccess.toggle} />
+                Keep an offline copy
+              </label>
+              <p id="offline-copy-help" className="text-xs text-slate-600">Lets you edit offline and sync later. Use only on a trusted device.</p>
+            </div>
             <button type="button" className="flex min-h-10 w-full items-center gap-2 rounded-lg px-2 text-left font-semibold text-slate-700 hover:bg-blue-50 hover:text-brand" onClick={onSignOut}>
               <LogOut size={16} aria-hidden="true" />Sign out
             </button>
@@ -90,6 +101,7 @@ export function Layout({ page, user, onSignOut, children }) {
       {children}
       <footer className="flex flex-wrap justify-between gap-2 border-t border-slate-200 pt-4 text-xs text-slate-600">
         <span>Near Me Pharmacy</span><span>Sales, payments &amp; inventory</span>
+        <InstallApp />
       </footer>
     </main>
   </>

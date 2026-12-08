@@ -84,7 +84,7 @@ function PaymentStatus({ counts, total, emptyTitle }) {
   </section>
 }
 
-export function Overview({ records, emptyTitle, onSale, onProduct }) {
+export function Overview({ records, emptyTitle, onSale, onProduct, readOnly }) {
   const [reportDay, setReportDay] = useState('')
   const day = todayLabel()
   const stats = useMemo(() => records ? dashboardStats(records) : null, [records, day])
@@ -95,21 +95,21 @@ export function Overview({ records, emptyTitle, onSale, onProduct }) {
     <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
       <Metric label="Sales today" value={today && money(today.sales)} detail={today ? `${countLabel(today.saleCount, 'sale')} recorded today` : 'Total value of sales today'} icon={ReceiptText} />
       <Metric label="Collected today" value={today && money(today.collections)} detail={today ? `${countLabel(today.paymentCount, 'payment')} received today` : 'Payments received today'} icon={Wallet} />
-      <Metric label="Outstanding" value={stats && money(stats.outstanding)} detail={stats ? `${countLabel(stats.openCount, 'sale')} with a balance` : 'Unpaid sale balances'} icon={Clock3} />
-      <Metric label="Low stock" value={stats?.lowStock.length} detail={stats ? `${stats.outOfStock} out of stock` : 'At or below reorder level'} icon={AlertTriangle} />
+      <Metric label="Total customer debt" value={stats && money(0 - stats.outstanding)} detail={stats ? `${countLabel(stats.openCount, 'sale')} not fully paid` : 'Money still owed on sales'} icon={Clock3} />
+      <Metric label="Low stock" value={stats?.lowStock.length} detail={stats ? `${stats.outOfStock} out of stock` : 'Medicines running low'} icon={AlertTriangle} />
     </div>
 
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
       <WeeklyActivity days={stats?.days} selectedDay={selectedDay} onSelect={setReportDay} emptyTitle={emptyTitle} />
       <PaymentStatus counts={stats?.paymentStatus} total={records?.sales.length} emptyTitle={emptyTitle} />
-      <MedicineSales records={records} day={selectedDay} today={today?.key} onDayChange={setReportDay} onProduct={onProduct} emptyTitle={emptyTitle} />
+      <MedicineSales records={records} day={selectedDay} today={today?.key} onDayChange={setReportDay} onProduct={onProduct} emptyTitle={emptyTitle} readOnly={readOnly} />
       <section className="panel overflow-hidden">
         <PanelHead title="Recent sales" subtitle="Select a sale to see its receipt and payments."><a className="text-link" href="#sales">All sales <ArrowRight size={16} aria-hidden="true" /></a></PanelHead>
         {records?.sales.length ? <SalesTable sales={records.sales.slice(0, 5)} onSale={onSale} />
           : <Empty icon={ReceiptText} title={records ? 'No sales recorded yet' : emptyTitle} detail="New sales and their payment status appear here." />}
       </section>
       <section className="panel overflow-hidden">
-        <PanelHead title="Stock alerts" subtitle="Items at or below their reorder level"><a className="text-link" href="#inventory">Inventory <ArrowRight size={16} aria-hidden="true" /></a></PanelHead>
+        <PanelHead title="Stock alerts" subtitle="Medicines running low"><a className="text-link" href="#inventory">Stock <ArrowRight size={16} aria-hidden="true" /></a></PanelHead>
         {stats?.lowStock.length ? <ul className="divide-y divide-slate-100">
           {stats.lowStock.slice(0, 5).map((product) => <li key={product.id} className="flex items-center justify-between gap-3 px-4 py-3 sm:px-5">
             <div className="min-w-0"><p className="break-words font-semibold">{product.name}</p><p className="text-xs text-slate-600">Reorder at {product.reorder_level} units</p></div>

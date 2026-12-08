@@ -1,0 +1,135 @@
+name: App installers
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+env:
+  VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL || secrets.VITE_SUPABASE_URL }}
+  VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY || secrets.VITE_SUPABASE_PUBLISHABLE_KEY }}
+  VITE_APP_DOWNLOADS_URL: ${{ github.event_name == 'push' && format('https://github.com/{0}/releases/latest', github.repository) || '' }}
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build Windows installer
+        run: npm run build:windows
+        env:
+          CSC_LINK: ${{ secrets.WINDOWS_CERTIFICATE_BASE64 }}
+          CSC_KEY_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+      - uses: actions/upload-artifact@v6
+        with:
+          name: windows-installer
+          path: installers/Near-Me-Pharmacy-Windows-x64-Setup.exe
+          if-no-files-found: error
+
+  android:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci
+      - name: Generate Android project
+        run: |
+          npm run build:native
+          npx cap add android
+          version=$(node -p "require('./package.json').version")
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::The release tag must match the package.json version (v$version)."
+            exit 1
+          fi
+          sed -i -E \
+            -e "s/^([[:space:]]*versionCode )[0-9]+$/\1$GITHUB_RUN_NUMBER/" \
+            -e "s/^([[:space:]]*versionName )\"[^\"]+\"$/\1\"$version\"/" android/app/build.gradle
+          mkdir -p android/branding
+          cp public/mark.svg android/branding/logo.svg
+          npm exec --yes --package=@capacitor/assets@4.0.0 -- capacitor-assets generate \
+            --android --assetPath android/branding --iconBackgroundColor '#1d4ed8' --iconBackgroundColorDark '#1d4ed8'
+      - name: Assemble test APK
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          (cd android && bash gradlew assembleDebug)
+          mkdir -p installers
+          cp android/app/build/outputs/apk/debug/app-debug.apk installers/Near-Me-Pharmacy-Android-Test.apk
+      - name: Assemble release APK
+        if: github.event_name == 'push'
+        working-directory: android
+        run: bash gradlew assembleRelease
+      - name: Sign and verify release APK
+        if: github.event_name == 'push'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Set the $name repository secret to publish the Android APK."
+              exit 1
+            fi
+          done
+          umask 077
+          keystore=$(mktemp)
+          trap 'rm -f -- "$keystore"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          aligned="$RUNNER_TEMP/near-me-aligned.apk"
+          apk="installers/Near-Me-Pharmacy-Android.apk"
+          mkdir -p installers
+          "$tools/zipalign" -P 16 -f 4 android/app/build/outputs/apk/release/app-release-unsigned.apk "$aligned"
+          "$tools/apksigner" sign --ks "$keystore" --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD --out "$apk" "$aligned"
+          "$tools/apksigner" verify "$apk"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: android-apk
+          path: installers/*.apk
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [windows, android]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          name: windows-installer
+          path: artifacts/windows
+      - uses: actions/download-artifact@v6
+        with:
+          name: android-apk
+          path: artifacts/android
+      - name: Publish installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            artifacts/windows/Near-Me-Pharmacy-Windows-x64-Setup.exe \
+            artifacts/android/Near-Me-Pharmacy-Android.apk \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "Near Me Pharmacy $GITHUB_REF_NAME"

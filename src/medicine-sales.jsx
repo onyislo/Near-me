@@ -1,17 +1,17 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Box } from 'lucide-react'
-import { cents, loadMedicineSales, money } from './data'
+import { cents, loadMedicineSales, money, offlineMedicineSales } from './data'
 import { Empty, PanelHead } from './records'
 
 const units = new Intl.NumberFormat('en-KE')
 
-export function MedicineSales({ records, day, today, onDayChange, onProduct, emptyTitle }) {
+export function MedicineSales({ records, day, today, onDayChange, onProduct, emptyTitle, readOnly }) {
   const [report, setReport] = useState(null)
   const [search, setSearch] = useState('')
   const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
-    if (!records || !day) return
+    if (!records || !day || readOnly) return
     let active = true
     loadMedicineSales(day).then((rows) => {
       if (active) setReport({ day, records, attempt, rows })
@@ -19,9 +19,10 @@ export function MedicineSales({ records, day, today, onDayChange, onProduct, emp
       if (active) setReport({ day, records, attempt, error: error.message })
     })
     return () => { active = false }
-  }, [day, records, attempt])
+  }, [day, records, attempt, readOnly])
 
-  const current = records && report?.records === records && report.day === day && report.attempt === attempt ? report : null
+  const savedRows = useMemo(() => readOnly && records && day ? offlineMedicineSales(records, day) : null, [readOnly, records, day])
+  const current = savedRows ? { rows: savedRows } : records && report?.records === records && report.day === day && report.attempt === attempt ? report : null
   const rows = current?.rows ?? []
   const query = search.trim().toLowerCase()
   const visible = rows.filter((row) => query ? row.product_name.toLowerCase().includes(query) || row.sku?.toLowerCase().includes(query) : row.units_sold > 0)
@@ -40,7 +41,7 @@ export function MedicineSales({ records, day, today, onDayChange, onProduct, emp
     </div> : current ? <>
       <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-5">
         <p className="text-slate-600"><strong className="text-lg text-ink">{units.format(rows.reduce((total, row) => total + Number(row.units_sold), 0))}</strong> units sold</p>
-        <input type="search" aria-label="Find a medicine by name or SKU" placeholder="Search medicine or SKU" value={search}
+        <input type="search" aria-label="Find a medicine by name or item code" placeholder="Search name or item code" value={search}
           className="field sm:max-w-64" onChange={(event) => setSearch(event.target.value)} />
       </div>
       {visible.length ? <div className="overflow-x-auto"><table className="records" aria-label="Daily medicine sales and remaining stock"><thead><tr>
@@ -50,7 +51,7 @@ export function MedicineSales({ records, day, today, onDayChange, onProduct, emp
           const product = products.get(row.product_id)
           const low = row.stock_remaining <= row.reorder_level
           return <tr key={row.product_id}>
-            <td className="break-words">{product ? <button type="button" className="text-link text-left" onClick={() => onProduct({ ...product, stock: row.stock_remaining })}>{row.product_name}</button> : <strong>{row.product_name}</strong>}
+            <td className="break-words">{product && onProduct ? <button type="button" className="text-link text-left" onClick={() => onProduct({ ...product, stock: row.stock_remaining })}>{row.product_name}</button> : <strong>{row.product_name}</strong>}
               {row.sku && <p className="break-all text-xs text-slate-600">{row.sku}</p>}
             </td>
             <td className="tabular-nums">{units.format(row.units_sold)}</td>
